@@ -8,7 +8,6 @@ from typing import Any, Literal
 from loguru import logger
 
 from app.models.metadata.metadata_factory import value_extractor
-from app.utils.schema import validate_rimworld_mods_list
 from app.utils.xml import xml_path_to_json
 
 SourceFormat = Literal["mods_config_xml", "rimsort_json", "rml", "rws", "savegame"]
@@ -24,6 +23,36 @@ class ParsedModList:
     game_version: str | None
     known_expansions: list[str]
     source_format: SourceFormat
+
+
+def extract_mod_list_package_ids(data: dict[str, Any]) -> list[str] | None:
+    """Return the package IDs of a parsed RimWorld mod list, in load order.
+
+    Understands ``Config/ModsConfig.xml``, ``.rws`` save games and ``.rml`` mod
+    lists. Has no Qt dependency, so callers decide how to report a failure.
+
+    :param data: The XML document converted by ``xml_path_to_json``.
+    :return: The package IDs, or None when the layout is not recognised.
+    """
+    candidates = (
+        (("ModsConfigData", "activeMods"), "RimWorld Config/ModsConfig.xml"),
+        (("savegame", "meta", "modIds"), "RimWorld .rws savegame"),
+        (("savedModList", "meta", "modIds"), "RimWorld .rml modlist"),
+    )
+    for path, description in candidates:
+        node: Any = data
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+        package_ids = node.get("li") if isinstance(node, dict) else None
+        if not package_ids:
+            continue
+        logger.info(f"Validated XML formatting ({description})")
+        if isinstance(package_ids, str):
+            return [package_ids]
+        if isinstance(package_ids, list):
+            return package_ids
+        return None
+    return None
 
 
 def _normalize_package_ids(raw: Any) -> list[str]:
@@ -91,14 +120,18 @@ def _parse_xml_mod_list(path: Path, data: dict[str, Any]) -> ParsedModList:
     if not isinstance(mods_config, dict):
         mods_config = {}
 
-    raw_active = mods_config.get("activeMods")
-    if not raw_active:
-        package_ids: list[str] = []
-    else:
-        package_ids = validate_rimworld_mods_list(data)
+    extracted = extract_mod_list_package_ids(data)
+    if extracted is None and mods_config.get("activeMods"):
+        raise ModListFormatError("Could not read the activeMods entries")
+    package_ids = extracted or []
 
     version: str | None = None
     raw_version = mods_config.get("version")
+    if raw_version is None:
+        # Save games and .rml lists keep the version next to their mod list.
+        saved = data.get("savegame") or data.get("savedModList")
+        meta = saved.get("meta") if isinstance(saved, dict) else None
+        raw_version = meta.get("gameVersion") if isinstance(meta, dict) else None
     if isinstance(raw_version, str):
         version = raw_version
     elif isinstance(raw_version, dict):

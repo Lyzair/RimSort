@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 from loguru import logger
 from PySide6.QtCore import QCoreApplication
 
+from app.services.mod_list_parser import extract_mod_list_package_ids
 from app.utils.constants import RIMWORLD_PACKAGE_IDS
 from app.utils.xml import xml_path_to_json
 from app.views.dialogue import show_warning
@@ -103,43 +104,11 @@ def validate_rimworld_mods_list(
 ) -> list[str]:
     """
     Validate format of RimWorld-supported mod lists
-
     :return: True if the ModsConfig is in the expected format, otherwise False.
     """
     logger.debug("Validating RimWorld mods list")
     try:
-        # RimWorld Config/ModsConfig.xml format
-        if (
-            mods_config_data.get("ModsConfigData", {})
-            .get("activeMods", {})
-            .get("li", {})
-        ):
-            logger.info("Validated XML formatting (RimWorld Config/ModsConfig.xml)")
-            active_mods = mods_config_data["ModsConfigData"]["activeMods"]["li"]
-            if isinstance(active_mods, list):
-                return active_mods
-            elif isinstance(active_mods, str):
-                return [active_mods]
-        # RimWorld .rws XML save file format
-        elif (
-            mods_config_data.get("savegame", {})
-            .get("meta", {})
-            .get("modIds", {})
-            .get("li", {})
-        ):
-            logger.info("Validated XML formatting (RimWorld .rws savegame)")
-            active_mods = mods_config_data["savegame"]["meta"]["modIds"]["li"]
-            return [active_mods] if isinstance(active_mods, str) else active_mods
-        # RimWorld .rws XML file format
-        elif (
-            mods_config_data.get("savedModList", {})
-            .get("meta", {})
-            .get("modIds", {})
-            .get("li", {})
-        ):
-            logger.info("Validated XML formatting (RimWorld .rml modlist)")
-            active_mods = mods_config_data["savedModList"]["meta"]["modIds"]["li"]
-            return [active_mods] if isinstance(active_mods, str) else active_mods
+        package_ids = extract_mod_list_package_ids(mods_config_data)
     except Exception as e:
         logger.error(f"Error trying to validate data: {e}")
         show_warning(
@@ -156,6 +125,8 @@ def validate_rimworld_mods_list(
             details=str(e),
         )
     else:
+        if package_ids is not None:
+            return package_ids
         logger.error(f"Invalid format: {mods_config_data}")
         show_warning(
             title=translate("validate_rimworld_mods_list", "Unable to read data"),
@@ -166,5 +137,4 @@ def validate_rimworld_mods_list(
                 )
             ),
         )
-
     return ["Ludeon.RimWorld"]

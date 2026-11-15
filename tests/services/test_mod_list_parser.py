@@ -5,6 +5,7 @@ import pytest
 from app.services.mod_list_parser import (
     ModListFormatError,
     ParsedModList,
+    extract_mod_list_package_ids,
     parse_mod_list_file,
     parsed_to_mods_config_dict,
 )
@@ -145,3 +146,61 @@ class TestModListParser:
         assert result["ModsConfigData"]["version"] == "1.6"
         assert result["ModsConfigData"]["activeMods"]["li"] == ["a.b", "c.d"]
         assert result["ModsConfigData"]["knownExpansions"]["li"] == ["Ludeon.RimWorld"]
+
+
+class TestSavedModLists:
+    """Save games and .rml lists keep their mods under ``meta/modIds``."""
+
+    def test_rws_save_game_mods_and_version(self, tmp_path: Path) -> None:
+        rws = tmp_path / "Colony.rws"
+        rws.write_text(
+            "<savegame><meta><gameVersion>1.6.4871 rev598</gameVersion>"
+            "<modIds><li>ludeon.rimworld</li><li>brrainz.harmony</li></modIds>"
+            "</meta><game /></savegame>",
+            encoding="utf-8",
+        )
+        parsed = parse_mod_list_file(rws)
+        assert parsed.source_format == "rws"
+        assert parsed.package_ids == ["ludeon.rimworld", "brrainz.harmony"]
+        assert parsed.game_version == "1.6.4871 rev598"
+
+    def test_rml_mod_list(self, tmp_path: Path) -> None:
+        rml = tmp_path / "Favourites.rml"
+        rml.write_text(
+            "<savedModList><meta><gameVersion>1.6.4871 rev598</gameVersion>"
+            "<modIds><li>ludeon.rimworld</li></modIds></meta></savedModList>",
+            encoding="utf-8",
+        )
+        parsed = parse_mod_list_file(rml)
+        assert parsed.source_format == "rml"
+        assert parsed.package_ids == ["ludeon.rimworld"]
+        assert parsed.game_version == "1.6.4871 rev598"
+
+    def test_unreadable_active_mods_raises(self, tmp_path: Path) -> None:
+        odd = tmp_path / "odd.xml"
+        odd.write_text(
+            "<ModsConfigData><activeMods><li><x>1</x></li></activeMods>"
+            "</ModsConfigData>",
+            encoding="utf-8",
+        )
+        with pytest.raises(ModListFormatError):
+            parse_mod_list_file(odd)
+
+
+class TestExtractModListPackageIds:
+    def test_mods_config(self) -> None:
+        data = {"ModsConfigData": {"activeMods": {"li": ["a.b", "c.d"]}}}
+        assert extract_mod_list_package_ids(data) == ["a.b", "c.d"]
+
+    def test_single_entry_becomes_list(self) -> None:
+        data = {"savegame": {"meta": {"modIds": {"li": "a.b"}}}}
+        assert extract_mod_list_package_ids(data) == ["a.b"]
+
+    def test_unknown_layout_is_none(self) -> None:
+        assert extract_mod_list_package_ids({"garbage": "data"}) is None
+
+    def test_empty_active_mods_is_none(self) -> None:
+        assert (
+            extract_mod_list_package_ids({"ModsConfigData": {"activeMods": None}})
+            is None
+        )
