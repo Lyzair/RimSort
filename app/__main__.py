@@ -8,6 +8,8 @@
 # nuitka-project: --nofollow-import-to=numpy
 # nuitka-project: --noinclude-data-files=*qtwebengine_devtools_resources.pak
 # nuitka-project: --include-package=steamworks
+# CLI subcommands are imported by name (app.cli.COMMANDS), not statically
+# nuitka-project: --include-package=app.cli
 # nuitka-project: --user-package-configuration-file={MAIN_DIRECTORY}/../rimsort.nuitka-package.config.yml
 # nuitka-project: --include-data-file={MAIN_DIRECTORY}/../steam_appid.txt=steam_appid.txt
 # nuitka-project: --windows-icon-from-ico={MAIN_DIRECTORY}/../themes/default-icons/AppIcon_alt.ico
@@ -36,6 +38,7 @@ from types import TracebackType
 
 from loguru import logger
 
+from app.cli import COMMANDS as CLI_COMMANDS
 from app.controllers.app_controller import AppController
 from app.utils.app_info import AppInfo
 from app.utils.single_instance import SingleInstanceLock
@@ -183,7 +186,7 @@ if __name__ == "__main__":
         runpy.run_path(sys.argv[0], run_name="__main__")
         sys.exit(0)
 
-    if len(sys.argv) > 1 and sys.argv[1] in ["build-db", "--help", "--version"]:
+    if len(sys.argv) > 1 and sys.argv[1] in [*CLI_COMMANDS, "--help", "--version"]:
         # CLI mode - import and run without any GUI setup
         try:
             from app.cli.main import cli
