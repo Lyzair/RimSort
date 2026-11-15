@@ -2,11 +2,12 @@ from collections.abc import Mapping
 
 import networkx as nx
 from loguru import logger
-from PySide6.QtCore import QCoreApplication
 from toposort import CircularDependencyError, toposort
 
 from app.models.metadata.metadata_structure import AboutXmlMod, ListedMod
-from app.views.dialogue import show_warning
+
+# CircularDependencyError is re-exported for callers of do_topo_sort.
+__all__ = ["CircularDependencyError", "do_topo_sort", "find_circular_dependencies"]
 
 
 def do_topo_sort(
@@ -23,14 +24,12 @@ def do_topo_sort(
     :param active_mod_paths: Set of mod paths (identifiers) to sort
     :param mods_metadata: path -> ListedMod mapping for name lookups
     :return: Sorted list of mod paths
+    :raises CircularDependencyError: If the graph contains a cycle. Use
+        :func:`find_circular_dependencies` to list the loops.
     """
     logger.info(f"Initializing toposort for {len(dependency_graph)} mods")
 
-    try:
-        sorted_dependencies = list(toposort(dependency_graph))
-    except CircularDependencyError:
-        find_circular_dependencies(dependency_graph)
-        raise
+    sorted_dependencies = list(toposort(dependency_graph))
 
     packageid_to_path: dict[str, str] = {}
     path_to_name: dict[str, str] = {}
@@ -68,28 +67,24 @@ def do_topo_sort(
     return reordered
 
 
-def find_circular_dependencies(dependency_graph: dict[str, set[str]]) -> None:
-    graph = nx.DiGraph(dependency_graph)  # type: ignore
-    cycles = list(nx.simple_cycles(graph))
+def find_circular_dependencies(
+    dependency_graph: dict[str, set[str]],
+) -> list[list[str]]:
+    """List the dependency loops in a graph that failed to sort.
 
-    cycle_strings = []
+    Each loop is a list of package IDs where every entry must load after the
+    next one, and the last must load after the first.
+
+    :param dependency_graph: package_id -> set of dependency package_ids
+    :return: The elementary cycles of the graph, empty if there are none
+    """
+    graph = nx.DiGraph(dependency_graph)  # type: ignore
+    cycles: list[list[str]] = [list(cycle) for cycle in nx.simple_cycles(graph)]
+
     if cycles:
         logger.info("Circular dependencies detected:")
         for cycle in cycles:
-            loop = " -> ".join(cycle)
-            logger.info(loop)
-            cycle_strings.append(loop)
+            logger.info(" -> ".join(cycle))
     else:
         logger.info("No circular dependencies found.")
-
-    show_warning(
-        title=QCoreApplication.translate(
-            "find_circular_dependencies", "Unable to Sort"
-        ),
-        text=QCoreApplication.translate("find_circular_dependencies", "Unable to Sort"),
-        information=QCoreApplication.translate(
-            "find_circular_dependencies",
-            "RimSort found circular dependencies in your mods list. Please see the details for dependency loops.",
-        ),
-        details="\n\n".join(cycle_strings),
-    )
+    return cycles

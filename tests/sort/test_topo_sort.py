@@ -1,9 +1,7 @@
-from unittest.mock import MagicMock, patch
-
 import pytest
 from toposort import CircularDependencyError
 
-from app.sort.topo_sort import do_topo_sort
+from app.sort.topo_sort import do_topo_sort, find_circular_dependencies
 from tests.sort.conftest import (
     assert_diamond_ordering,
     diamond_mods,
@@ -51,8 +49,7 @@ class TestDoTopoSort:
         assert "/mods/a" in result
         assert "/mods/bad" not in result
 
-    @patch("app.sort.topo_sort.show_warning")
-    def test_circular_dependency_raises(self, mock_warning: MagicMock) -> None:
+    def test_circular_dependency_raises(self) -> None:
         mods = {
             "/mods/a": make_listed_mod("/mods/a", name="A", package_id="mod.a"),
             "/mods/b": make_listed_mod("/mods/b", name="B", package_id="mod.b"),
@@ -60,7 +57,6 @@ class TestDoTopoSort:
         graph: dict[str, set[str]] = {"mod.a": {"mod.b"}, "mod.b": {"mod.a"}}
         with pytest.raises(CircularDependencyError):
             do_topo_sort(graph, {"/mods/a", "/mods/b"}, mods)
-        mock_warning.assert_called_once()
 
     def test_diamond_dag(self) -> None:
         mods, graph, active = diamond_mods()
@@ -147,3 +143,27 @@ class TestTopoSortEdgeCases:
         result = do_topo_sort(graph, active, mods)
         assert result.index("/mods/a2") < result.index("/mods/a1")
         assert result.index("/mods/b2") < result.index("/mods/b1")
+
+
+class TestFindCircularDependencies:
+    def test_two_mod_loop(self) -> None:
+        graph: dict[str, set[str]] = {"mod.a": {"mod.b"}, "mod.b": {"mod.a"}}
+        cycles = find_circular_dependencies(graph)
+        assert len(cycles) == 1
+        assert sorted(cycles[0]) == ["mod.a", "mod.b"]
+
+    def test_loop_follows_load_after_edges(self) -> None:
+        """Each entry loads after the next: a -> b -> c -> a."""
+        graph: dict[str, set[str]] = {
+            "mod.a": {"mod.b"},
+            "mod.b": {"mod.c"},
+            "mod.c": {"mod.a"},
+            "mod.d": set(),
+        }
+        (cycle,) = find_circular_dependencies(graph)
+        start = cycle.index("mod.a")
+        assert cycle[start:] + cycle[:start] == ["mod.a", "mod.b", "mod.c"]
+
+    def test_acyclic_graph_has_no_loops(self) -> None:
+        graph: dict[str, set[str]] = {"mod.a": {"mod.b"}, "mod.b": set()}
+        assert find_circular_dependencies(graph) == []

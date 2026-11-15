@@ -13,7 +13,11 @@ from app.sort.dependencies import (
     get_dependencies_recursive,
     get_reverse_dependencies_recursive,
 )
-from app.sort.topo_sort import CircularDependencyError, do_topo_sort
+from app.sort.topo_sort import (
+    CircularDependencyError,
+    do_topo_sort,
+    find_circular_dependencies,
+)
 from app.utils.constants import SortMethod
 
 
@@ -33,6 +37,9 @@ class Sorter:
         self.compiled_data = compiled_data
         self.mods_metadata = mods_metadata
         self.active_mod_paths = active_mod_paths.copy()
+        # Dependency loops found by the last failed sort; callers decide how to
+        # report them (dialog in the GUI, structured output in the CLI).
+        self.cycles: list[list[str]] = []
 
         self._active_package_ids: set[str] = set()
         for path in self.active_mod_paths:
@@ -145,21 +152,25 @@ class Sorter:
     def sort(self) -> tuple[bool, list[str]]:
         """Sort mods using the configured sort method.
 
+        On failure because of a dependency loop, :attr:`cycles` lists the loops.
+
         :return: (success, sorted_mod_paths)
         """
         dependency_graphs = self.generate_dependency_graphs()
+        self.cycles = []
 
         sorted_paths: list[str] = []
-        try:
-            for i, graph in enumerate(dependency_graphs):
-                logger.info(f"Sorting tier {i}")
+        for i, graph in enumerate(dependency_graphs):
+            logger.info(f"Sorting tier {i}")
+            try:
                 sorted_mods = self.sort_method(
                     graph, self.active_mod_paths, self.mods_metadata
                 )
-                logger.info(f"Tier {i} sorted: {len(sorted_mods)}")
-                sorted_paths += sorted_mods
-        except CircularDependencyError:
-            logger.info("Circular dependency detected, abandoning sort")
-            return False, []
+            except CircularDependencyError:
+                logger.info("Circular dependency detected, abandoning sort")
+                self.cycles = find_circular_dependencies(graph)
+                return False, []
+            logger.info(f"Tier {i} sorted: {len(sorted_mods)}")
+            sorted_paths += sorted_mods
 
         return True, list(dict.fromkeys(sorted_paths))

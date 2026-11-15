@@ -284,6 +284,20 @@ class TestSorterActiveOnlyFiltering:
         success, result = sorter.sort()
         assert success
         assert result == ["/mods/a"]
+        assert sorter.cycles == []
+
+    def test_active_cycle_is_reported(self) -> None:
+        """A cycle among active mods fails the sort and lists the loop."""
+        mods = {
+            "/mods/x": make_listed_mod("/mods/x", name="X", package_id="mod.x"),
+            "/mods/y": make_listed_mod("/mods/y", name="Y", package_id="mod.y"),
+        }
+        compiled = _build_compiled(deps={"mod.x": {"mod.y"}, "mod.y": {"mod.x"}})
+        sorter = Sorter(SortMethod.TOPOLOGICAL, compiled, mods, {"/mods/x", "/mods/y"})
+        success, result = sorter.sort()
+        assert not success
+        assert result == []
+        assert [sorted(cycle) for cycle in sorter.cycles] == [["mod.x", "mod.y"]]
 
     def test_inactive_tier_mods_excluded(self) -> None:
         """Tier mods that aren't active should not appear in the sort output."""

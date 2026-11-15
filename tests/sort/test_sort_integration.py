@@ -2,7 +2,7 @@
 
 import sys
 from collections.abc import Mapping
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 if "steamworks" not in sys.modules:
     sys.modules["steamworks"] = MagicMock()
@@ -135,8 +135,7 @@ class TestUserRulesOverride:
 
         mods: dict[str, ListedMod] = {"/mods/a": mod_a, "/mods/b": mod_b}
 
-        with patch("app.sort.topo_sort.show_warning"):
-            success, _ = _pipeline(mods)
+        success, _ = _pipeline(mods)
         assert not success
 
     def test_user_load_first_promotes_to_tier_one(self) -> None:
@@ -232,8 +231,7 @@ class TestSadPaths:
                 "/mods/b", name="B", package_id="mod.b", load_after={"mod.a"}
             ),
         }
-        with patch("app.sort.topo_sort.show_warning"):
-            success, result = _pipeline(mods)
+        success, result = _pipeline(mods)
         assert not success
         assert result == []
 
@@ -249,8 +247,7 @@ class TestSadPaths:
             )
             for n, pid, dep in zip(names, ids, deps)
         }
-        with patch("app.sort.topo_sort.show_warning"):
-            success, result = _pipeline(mods)
+        success, result = _pipeline(mods)
         assert not success
         assert result == []
 

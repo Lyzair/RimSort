@@ -14,6 +14,7 @@ from typing import Any, Literal, cast, overload
 
 from loguru import logger
 from PySide6.QtCore import (
+    QCoreApplication,
     QEventLoop,
     QObject,
     QProcess,
@@ -1093,6 +1094,23 @@ class MainContent(QObject):
         # Re-enable widgets after inserting
         self.disable_enable_widgets_signal.emit(True)
 
+    @staticmethod
+    def _show_circular_dependencies_warning(cycles: list[list[str]]) -> None:
+        """Explain why a sort was abandoned, listing every dependency loop."""
+        dialogue.show_warning(
+            title=QCoreApplication.translate(
+                "find_circular_dependencies", "Unable to Sort"
+            ),
+            text=QCoreApplication.translate(
+                "find_circular_dependencies", "Unable to Sort"
+            ),
+            information=QCoreApplication.translate(
+                "find_circular_dependencies",
+                "RimSort found circular dependencies in your mods list. Please see the details for dependency loops.",
+            ),
+            details="\n\n".join(" -> ".join(cycle) for cycle in cycles),
+        )
+
     def _do_sort(self, check_deps: bool = True) -> None:
         """
         Trigger sorting of all active mods using user-configured algorithm
@@ -1192,6 +1210,8 @@ class MainContent(QObject):
             return
 
         success, new_order_paths = sorter.sort()
+        if not success and sorter.cycles:
+            self._show_circular_dependencies_warning(sorter.cycles)
 
         # Bridge: translate paths back to UUIDs for the list widget
         path_to_uuid: dict[str, str] = {}
