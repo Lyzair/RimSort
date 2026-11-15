@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import msgspec
 from loguru import logger
 from natsort import natsorted
-from PySide6.QtCore import QCoreApplication, QMutex, QObject, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Signal, Slot
 
 from app.controllers.metadata_db_controller import AuxMetadataController
 from app.models.metadata.metadata_mediator import MetadataMediator
@@ -24,10 +25,9 @@ from app.models.metadata.metadata_structure import (
     SteamDbEntryBlacklist,
 )
 from app.models.settings import Instance, Settings
-from app.services.game_layout_service import resolve_game_layout
+from app.services.game_layout_service import parse_major_minor, resolve_game_layout
 from app.utils.acf_utils import load_acf_from_path
 from app.utils.app_info import AppInfo
-from app.utils.mod_info import parse_major_minor
 from app.utils.schema import ModsConfigStatus, read_mods_config, read_rimworld_mod_list
 from app.utils.steam.steamcmd.wrapper import SteamcmdInterface
 from app.views import dialogue
@@ -670,7 +670,7 @@ class MetadataController(QObject):
             self.metadata_mediator.user_rules,
             self.metadata_mediator.community_rules,
             self.metadata_mediator.steam_db,
-            QMutex(),
+            threading.Lock(),
             self.metadata_mediator.mods_metadata,
             prefer_versioned,
         )

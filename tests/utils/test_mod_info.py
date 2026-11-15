@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from app.services.game_layout_service import parse_major_minor
 from app.utils.mod_info import (
     DATABASE,
     LOCAL,
@@ -9,7 +10,6 @@ from app.utils.mod_info import (
     STEAM_CMD,
     UNKNOWN,
     ModInfo,
-    parse_major_minor,
 )
 
 

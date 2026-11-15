@@ -30,6 +30,18 @@ class GameLayout:
         return self.content_root / "Version.txt"
 
 
+def parse_major_minor(version: str) -> tuple[int, int] | None:
+    """Parse a RimWorld version string such as "1.6" into (major, minor).
+
+    :param version: The version string to parse
+    :return: The (major, minor) tuple, or None if the string is malformed
+    """
+    parts = version.strip().split(".")
+    if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
+    return int(parts[0]), int(parts[1])
+
+
 def get_game_content_candidates(game_path: Path) -> tuple[Path, ...]:
     """Consider only the configured directory and an existing bundle's parent."""
     try:

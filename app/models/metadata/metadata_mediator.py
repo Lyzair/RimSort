@@ -1,11 +1,12 @@
 import gzip
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
-from PySide6.QtCore import QMutex, QRunnable, QThread, QThreadPool
 
 from app.models.metadata.metadata_factory import (
     create_listed_mod_from_path,
@@ -19,8 +20,7 @@ from app.models.metadata.metadata_structure import (
     ListedMod,
     SteamDbSchema,
 )
-from app.services.game_layout_service import resolve_game_layout
-from app.utils.mod_info import parse_major_minor
+from app.services.game_layout_service import parse_major_minor, resolve_game_layout
 from app.utils.xml import xml_path_to_json
 
 
@@ -29,7 +29,7 @@ class MetadataMediator:
 
     def __init__(
         self,
-        user_rules_path: Path,
+        user_rules_path: Path | None,
         community_rules_path: Path | None,
         steam_db_path: Path | None,
         workshop_mods_path: Path | None,
@@ -54,8 +54,6 @@ class MetadataMediator:
         self._game_version: str = "Unknown"
         self._no_version_warning: list[str] | None = None
         self._use_this_instead: dict[str, Any] | None = None
-
-        self.parser_threadpool = QThreadPool.globalInstance()
 
     @property
     def user_rules(self) -> ExternalRulesSchema | None:
@@ -222,7 +220,11 @@ class MetadataMediator:
 
         self._refresh_game_version()
 
-        self._user_rules = read_rules_db(self.user_rules_path)
+        self._user_rules = (
+            read_rules_db(self.user_rules_path)
+            if self.user_rules_path is not None
+            else None
+        )
 
         self._community_rules = (
             read_rules_db(self.community_rules_path)
@@ -254,7 +256,7 @@ class MetadataMediator:
             mod_paths.extend(p for p in search_path.iterdir() if p.is_dir())
 
         # Create equal sized batches of mod_paths for threadpool processing
-        threads = QThread.idealThreadCount()
+        threads = os.cpu_count() or 1
         batch_size = max(len(mod_paths) // threads, 1)
 
         logger.debug(
@@ -267,7 +269,7 @@ class MetadataMediator:
         assert self.local_mods_path is not None
         assert self.game_path is not None
 
-        metadata_mutex = QMutex()
+        metadata_mutex = threading.Lock()
         self._mods_metadata = {}
         parsers = [
             self._ParserWorker(
@@ -287,11 +289,15 @@ class MetadataMediator:
             for mod_path_batch in mod_paths_batches
         ]
 
-        for parser in parsers:
-            self.parser_threadpool.start(parser)
-
-        logger.debug(f"Started {self.parser_threadpool.activeThreadCount()} threads")
-        self.parser_threadpool.waitForDone()
+        # Plain Python threads rather than QThreadPool keep the mediator free of
+        # Qt, so the headless CLI can load metadata without a Qt application.
+        with ThreadPoolExecutor(max_workers=threads) as executor:
+            futures = [executor.submit(parser.run) for parser in parsers]
+            logger.debug(f"Started {len(futures)} metadata parser workers")
+        for future in futures:
+            error = future.exception()
+            if error is not None:
+                logger.error(f"Metadata parser worker failed: {error}")
         logger.info(f"Metadata refresh complete, found {len(self._mods_metadata)} mods")
         return
 
@@ -327,7 +333,7 @@ class MetadataMediator:
             self._game_version = "Unknown"
             return False
 
-    class _ParserWorker(QRunnable):
+    class _ParserWorker:
         def __init__(
             self,
             mod_path: Path | str | list[Path] | list[str],
@@ -338,7 +344,7 @@ class MetadataMediator:
             user_rules: ExternalRulesSchema | None,
             community_rules: ExternalRulesSchema | None,
             steam_db: SteamDbSchema | None,
-            mutex: QMutex,
+            mutex: threading.Lock,
             mods_metadata: dict[str, ListedMod],
             prefer_versioned: bool = True,
             case_insensitive_about_xml: bool = True,
@@ -362,7 +368,7 @@ class MetadataMediator:
             :param steam_db: steam db if used
             :type steam_db: SteamDbSchema | None
             :param mutex: Mutex to lock the mods_metadata dict
-            :type mutex: QMutex
+            :type mutex: threading.Lock
             :param mods_metadata: Dict of mods metadata
             :type mods_metadata: dict[str, ListedMod]
             :param prefer_versioned: When True, ByVersion keys override base
@@ -372,7 +378,6 @@ class MetadataMediator:
                 About.xml lookup. When False, require exact "About/About.xml" path.
             :type case_insensitive_about_xml: bool
             """
-            super().__init__()
             self.mod_path = mod_path
             self.target_version = target_version
             self.local_path = local_path
@@ -433,6 +438,5 @@ class MetadataMediator:
                     logger.error(f"Error parsing mod at path: {path}")
                     logger.error(e)
 
-            self.mutex.lock()
-            self.mods_metadata.update(results)
-            self.mutex.unlock()
+            with self.mutex:
+                self.mods_metadata.update(results)

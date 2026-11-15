@@ -1,14 +1,21 @@
+from __future__ import annotations
+
 import datetime
 import fnmatch
 import os
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from app.models.settings import Settings
 from app.utils.app_info import AppInfo
+
+if TYPE_CHECKING:
+    # Type-only: a runtime import of Settings would pull Qt into every module
+    # that reads mod metadata, including the headless CLI.
+    from app.models.settings import Settings
 
 
 def subfolder_contains_candidate_path(
