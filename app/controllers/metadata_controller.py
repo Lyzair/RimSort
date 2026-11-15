@@ -12,6 +12,12 @@ from natsort import natsorted
 from PySide6.QtCore import QCoreApplication, QObject, Signal, Slot
 
 from app.controllers.metadata_db_controller import AuxMetadataController
+from app.headless.config import resolve_external_db_path
+from app.headless.diagnostics import (
+    find_replacement,
+    is_soft_version_mismatch,
+    is_version_mismatch,
+)
 from app.models.metadata.metadata_mediator import MetadataMediator
 from app.models.metadata.metadata_structure import (
     SOURCE_PRIORITY_DEFAULT,
@@ -25,7 +31,7 @@ from app.models.metadata.metadata_structure import (
     SteamDbEntryBlacklist,
 )
 from app.models.settings import Instance, Settings
-from app.services.game_layout_service import parse_major_minor, resolve_game_layout
+from app.services.game_layout_service import resolve_game_layout
 from app.utils.acf_utils import load_acf_from_path
 from app.utils.app_info import AppInfo
 from app.utils.schema import ModsConfigStatus, read_mods_config, read_rimworld_mod_list
@@ -475,17 +481,11 @@ class MetadataController(QObject):
         :param path: Mod path
         :return: True if version mismatch, False otherwise
         """
-        mod = self.mods_metadata.get(path)
-        if not isinstance(mod, AboutXmlMod):
-            return False
-        if self.metadata_mediator.no_version_warning:
-            pid = str(mod.package_id).lower()
-            if pid in self.metadata_mediator.no_version_warning:
-                return False
-        if not mod.supported_versions:
-            return False
-        game_major_minor = ".".join(self.game_version.split(".")[:2])
-        return game_major_minor not in mod.supported_versions
+        return is_version_mismatch(
+            self.mods_metadata.get(path),
+            self.game_version,
+            self.metadata_mediator.no_version_warning,
+        )
 
     def is_soft_version_mismatch(self, path: str) -> bool:
         """Check if a version mismatch should be shown as a soft warning.
@@ -496,16 +496,11 @@ class MetadataController(QObject):
         :param path: Mod path
         :return: True if the mismatch is a soft warning, False otherwise
         """
-        if not self.is_waylith or not self.is_version_mismatch(path):
-            return False
-        mod = self.mods_metadata.get(path)
-        if not isinstance(mod, AboutXmlMod):
-            return False
-        for version in mod.supported_versions:
-            parsed = parse_major_minor(version)
-            if parsed is not None and parsed >= (1, 6):
-                return True
-        return False
+        return is_soft_version_mismatch(
+            self.mods_metadata.get(path),
+            self.game_version,
+            self.metadata_mediator.no_version_warning,
+        )
 
     def has_alternative_mod(self, path: str) -> ReplacementInfo | None:
         """Check if a mod has a recommended replacement from Use This Instead DB.
@@ -516,25 +511,8 @@ class MetadataController(QObject):
         :param path: Mod path
         :return: ReplacementInfo or None
         """
-        mod = self.mods_metadata.get(path)
-        if not isinstance(mod, AboutXmlMod):
-            return None
-        use_this_instead = self.metadata_mediator.use_this_instead
-        if use_this_instead is None:
-            return None
-        pfid = mod.published_file_id
-        if pfid is None:
-            return None
-        entry = use_this_instead.get(str(pfid))
-        if entry is None:
-            return None
-        return ReplacementInfo(
-            name=entry.get("newName", ""),
-            author=entry.get("newAuthor", ""),
-            packageid=entry.get("newPackageId", ""),
-            pfid=entry.get("newWorkshopId", ""),
-            supportedversions=entry.get("newVersions", []),
-            source="database",
+        return find_replacement(
+            self.mods_metadata.get(path), self.metadata_mediator.use_this_instead
         )
 
     def get_mods_from_list(
@@ -780,17 +758,9 @@ class MetadataController(QObject):
     ) -> Path | None:
         """Resolve the actual on-disk path for an external DB file.
 
-        Mirrors the path resolution logic from ExternalMetadataLoader._get_repo_path:
-        when the source is a URL or git repo, the download lands in
-        ``AppInfo().databases_folder / <repo-name> / <file_name>``, not
-        at the settings default.
+        Mirrors the path resolution logic from ExternalMetadataLoader._get_repo_path.
         """
-        if source in {"None", "Disabled"}:
-            return None
-        if source == "Configured file path":
-            return Path(file_path) if file_path else None
-        repo_name = Path(repo_url).name
-        return AppInfo().databases_folder / repo_name / file_name
+        return resolve_external_db_path(source, file_path, repo_url, file_name)
 
     def _persist_steam_db(self) -> bool:
         """Persist the in-memory SteamDbSchema to disk.

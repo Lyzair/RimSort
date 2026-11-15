@@ -7,9 +7,9 @@ No Qt dependency.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from loguru import logger
 from natsort import natsorted
@@ -19,12 +19,24 @@ from app.models.metadata.metadata_structure import (
     SOURCE_PRIORITY_STEAM,
     AboutXmlMod,
     CaseInsensitiveStr,
+    ListedMod,
     ModsConfig,
     ModType,
 )
 
-if TYPE_CHECKING:
-    from app.controllers.metadata_controller import MetadataController
+
+class ModMetadataSource(Protocol):
+    """Read access to parsed mods, keyed by path and by package ID.
+
+    Satisfied by the GUI's MetadataController and by the Qt-free
+    :class:`app.headless.session.HeadlessSession`.
+    """
+
+    @property
+    def mods_metadata(self) -> Mapping[str, ListedMod]: ...
+
+    @property
+    def packageid_to_paths(self) -> Mapping[str, set[str]]: ...
 
 
 _STEAM_SUFFIX = "_steam"
@@ -292,7 +304,7 @@ class ModList:
     def from_mods_config(
         cls,
         config: ModsConfig,
-        metadata_controller: MetadataController,
+        metadata_controller: ModMetadataSource,
     ) -> tuple[ModList, list[str]]:
         """Resolve a ModsConfig into a ModList by mapping packageIds to paths.
 
@@ -349,7 +361,7 @@ class ModList:
     def _resolve_path(
         candidate_paths: set[str],
         source_priority: list[ModType],
-        metadata_controller: MetadataController,
+        metadata_controller: ModMetadataSource,
         seen_paths: set[str],
     ) -> str | None:
         """Pick the best path from candidates using source priority and natsort tiebreaking."""
@@ -372,7 +384,7 @@ class ModList:
         cls,
         all_mod_paths: set[str],
         active: ModList,
-        metadata_controller: MetadataController,
+        metadata_controller: ModMetadataSource,
     ) -> ModList:
         """Build the inactive mod list from all known paths minus active paths.
 
